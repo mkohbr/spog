@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPOG</title>
+<link rel="icon" id="favicon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
+<script>
+// Runs before the page paints so a forced theme does not flash.
+try { const t = localStorage.getItem("spog-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f3ef; --card: #ffffff; --edge: #dedbd2; --fg: #1d1c1a; --muted: #77736a;
+  --faint: #a09c92; --hover: #faf9f6; --unread: #2f6fed; --attention: #e8790c;
+  --working: #1f9d6b; --chip: #ecebe5; --shadow: 0 1px 2px rgba(0,0,0,.05);
+  --claude: #c2603c; --codex: #3a7d6c; --chatgpt: #555; --plug-s: 53%; --plug-l: 50%;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151514; --card: #1f1f1d; --edge: #33322f; --fg: #ebe9e3; --muted: #9a968c;
+    --faint: #6d6a62; --hover: #262624; --unread: #6b9bff; --attention: #ff9a3c;
+    --working: #4cc38a; --chip: #2a2a27; --shadow: none;
+    --claude: #e08a66; --codex: #6fbfa9; --chatgpt: #aaa; --plug-s: 82%; --plug-l: 76%; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+    --bg: #151514; --card: #1f1f1d; --edge: #33322f; --fg: #ebe9e3; --muted: #9a968c;
+    --faint: #6d6a62; --hover: #262624; --unread: #6b9bff; --attention: #ff9a3c;
+    --working: #4cc38a; --chip: #2a2a27; --shadow: none;
+    --claude: #e08a66; --codex: #6fbfa9; --chatgpt: #aaa; --plug-s: 82%; --plug-l: 76%; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+button, select, textarea, input { font: inherit; color: inherit; }
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--edge); }
+h1 { margin: 0; font-size: 14px; letter-spacing: .08em; }
+.counts { display: flex; gap: 12px; color: var(--muted); }
+.counts b { color: var(--fg); font-weight: 600; }
+.spacer { flex: 1; }
+.chip, .btn { border: 1px solid var(--edge); background: var(--card); border-radius: 6px;
+  padding: 3px 9px; cursor: pointer; }
+.chip[aria-pressed="false"] { background: transparent; color: var(--faint); }
+.btn:hover, .chip:hover { background: var(--hover); }
+main { padding: 8px 262px 40px 16px; }
+@media (max-width: 760px) { main { padding-right: 16px; } }
+section { margin-top: 12px; border-radius: 8px; }
+section.drop { outline: 2px dashed var(--unread); outline-offset: 3px; }
+.folder-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.folder-head .n { font-weight: 400; color: var(--faint); }
+.folder-head button { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 0 4px; visibility: hidden; }
+.folder-head:hover button { visibility: visible; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 8px; align-items: start; }
+.empty { color: var(--faint); padding: 4px 0 8px; font-size: 12px; }
+.card { background: var(--card); border: 1px solid var(--edge); border-radius: 7px; box-shadow: var(--shadow);
+  padding: 9px 10px 9px 12px; cursor: pointer; min-width: 0; border-left: 3px solid var(--tone); }
+.card:hover { background: var(--hover); }
+.card.open { grid-column: span 2; cursor: default; }
+@media (max-width: 640px) { .card.open { grid-column: auto; } }
+.card[data-provider="claude"] { --tone: var(--claude); }
+.card[data-provider="codex"] { --tone: var(--codex); }
+.card[data-provider="chatgpt"] { --tone: var(--chatgpt); }
+.line1 { display: flex; align-items: center; gap: 6px; }
+.mark { flex: none; width: 10px; height: 10px; display: grid; place-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot.unread { background: var(--unread); }
+.dot.attention { background: var(--attention); }
+.spin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--edge);
+  border-top-color: var(--working); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+.title { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card.is-unread .title, .card.is-attention .title { font-weight: 600; }
+.src { flex: none; width: 16px; height: 16px; display: block; color: var(--muted); }
+.when { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.toggle { flex: none; border: 0; background: none; color: var(--faint); cursor: pointer; padding: 0 2px; font-size: 11px; }
+.toggle:hover { color: var(--fg); }
+.snip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; padding-left: 16px; margin-top: 3px; font-size: 12.5px; min-height: 2.8em; }
+.snip.reply { -webkit-line-clamp: 3; line-clamp: 3; min-height: 4.2em; }
+.snip.user { color: var(--fg); }
+.snip.reply { color: var(--muted); }
+.snip .who { color: var(--faint); }
+.more { margin: 8px 0 2px 16px; cursor: default; }
+.more h4 { margin: 8px 0 2px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
+.more p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; font-size: 12px; }
+.more .need { color: var(--attention); }
+.meta { margin-top: 8px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.meta code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.actions select { border: 1px solid var(--edge); background: var(--card); border-radius: 6px; padding: 3px 6px; }
+footer { position: fixed; bottom: 0; left: 0; right: 0; display: flex; gap: 14px; padding: 5px 16px;
+  background: var(--bg); border-top: 1px solid var(--edge); font-size: 11.5px; color: var(--muted); }
+footer .bad { color: var(--attention); }
+footer .p::before { content: "●"; margin-right: 4px; font-size: 9px; color: var(--working); }
+footer .p.bad::before { color: var(--attention); }
+footer .p.off, footer .p.off::before { color: var(--faint); }
+dialog { border: 1px solid var(--edge); border-radius: 10px; background: var(--card); color: var(--fg); width: min(520px, 92vw); padding: 16px; }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog h2 { margin: 0 0 6px; font-size: 14px; }
+dialog p, dialog ol { color: var(--muted); margin: 6px 0; padding-left: 0; }
+dialog ol { padding-left: 18px; }
+dialog textarea, dialog input { width: 100%; border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); padding: 6px; }
+dialog textarea { min-height: 110px; resize: vertical; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+dialog label { display: block; margin-top: 10px; font-weight: 600; }
+dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg);
+  padding: 6px 12px; border-radius: 6px; display: none; max-width: 80vw; }
+#hole { position: fixed; right: 0; top: 40px; z-index: 4; width: 264px; height: 180px; pointer-events: none;
+  transition: transform .25s cubic-bezier(.3,1.6,.5,1); }
+#hole canvas, #hole svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#hole canvas { display: none; }
+#hole.gl canvas { display: block; }
+#hole.gl svg { display: none; }
+#hole-hit { position: absolute; left: 50%; top: 50%; width: 120px; height: 76px; transform: translate(-50%, -50%);
+  border: 0; border-radius: 50%; background: none; cursor: pointer; pointer-events: auto; }
+#hole-count { position: absolute; left: 0; right: 0; top: 50%; margin-top: -17px; text-align: center; color: #fff;
+  font-size: 11px; font-weight: 600; text-shadow: 0 0 4px #000; }
+#hole { transform: scale(var(--pop, 1)); }
+#hole.over { transform: scale(1.22); }
+.card.lifted { position: fixed; z-index: 8; margin: 0; pointer-events: none; cursor: grabbing; transform-origin: center;
+  transform: rotate(1.2deg) scale(1.02); box-shadow: 0 14px 34px rgba(0,0,0,.28); will-change: transform, left, top; }
+.slot { border: 1.5px dashed var(--edge); border-radius: 7px; }
+.card:not(.open) { user-select: none; -webkit-user-select: none; }
+body.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.tossed-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--edge); }
+.tossed-row .title { font-size: 13px; }
+#hole-list { max-height: 50vh; overflow: auto; }
+#ctx { position: fixed; z-index: 10; display: none; padding: 4px; background: var(--card); border: 1px solid var(--edge);
+  border-radius: 7px; box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+#ctx button { display: block; width: 100%; border: 0; background: none; color: var(--fg); text-align: left; padding: 5px 10px;
+  border-radius: 5px; cursor: pointer; font: inherit; white-space: nowrap; }
+#ctx button:hover { background: var(--bg); }
+#ctx hr { border: 0; border-top: 1px solid var(--edge); margin: 4px 0; }
+#ctx .label { padding: 3px 10px 2px; font-size: 11px; opacity: .6; }
+#ctx { max-height: calc(100vh - 8px); overflow-y: auto; }
+#fx { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 9; pointer-events: none; }
+.toolbar { display: flex; gap: 8px; padding: 12px 24px; }
+.toolbar input { flex: 1; max-width: 480px; background: var(--bg); color: var(--text); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; }
+.dot.unknown { background: var(--faint); }
+.stale-label { color: var(--faint); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SPOG</h1>
+  <div class="counts" id="counts"></div>
+  <div class="spacer"></div>
+  <div id="filters" style="display:flex;gap:6px"></div>
+  <button class="btn" id="btn-folders">Add folders</button>
+  <button class="btn" id="btn-theme" title="Switch between the system theme, light, and dark"></button>
+  <button class="btn" id="btn-settings">Settings</button>
+</header>
+<div class="toolbar"><input id="search" type="search" placeholder="Search sessions" aria-label="Search sessions"><button class="chip" id="needs-me" aria-pressed="false">Needs me</button></div>
+<main id="main"></main>
+<footer id="footer"></footer>
+<div id="toast"></div>
+
+<dialog id="dlg-folders">
+  <h2>Add folders</h2>
+  <p>Paste one folder name per line. SPOG ignores names that already exist.</p>
+  <textarea id="folder-text" placeholder="Forecasting&#10;Ballots&#10;Side projects"></textarea>
+  <div class="row"><button class="btn" data-close>Cancel</button><button class="btn" id="folder-save">Add</button></div>
+</dialog>
+
+<canvas id="fx"></canvas>
+<div id="hole">
+  <canvas id="hole-gl"></canvas>
+  <svg viewBox="0 0 132 88" aria-hidden="true">
+    <defs>
+      <radialGradient id="bh-halo"><stop offset="0" stop-color="#ffb35c" stop-opacity=".55"/><stop offset=".55" stop-color="#ff8a2a" stop-opacity=".18"/><stop offset="1" stop-color="#ff8a2a" stop-opacity="0"/></radialGradient>
+      <linearGradient id="bh-ring" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3d6"/><stop offset=".5" stop-color="#ffb04a"/><stop offset="1" stop-color="#ffd9a0"/></linearGradient>
+      <linearGradient id="bh-disk" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff7a1a" stop-opacity="0"/><stop offset=".18" stop-color="#ff9a3a" stop-opacity=".85"/><stop offset=".5" stop-color="#fff6e0"/><stop offset=".82" stop-color="#ff9a3a" stop-opacity=".85"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></linearGradient>
+      <filter id="bh-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>
+      <filter id="bh-fine" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation=".6"/></filter>
+    </defs>
+    <ellipse cx="66" cy="44" rx="46" ry="34" fill="url(#bh-halo)"/>
+    <ellipse cx="66" cy="42.5" rx="23" ry="24.5" fill="none" stroke="url(#bh-ring)" stroke-width="7" filter="url(#bh-soft)" opacity=".9"/>
+    <path d="M43 45 C43 14 89 14 89 45" fill="none" stroke="#ffe2b0" stroke-width="4.5" filter="url(#bh-fine)"/>
+    <path d="M45 46 C47 68 85 68 87 46" fill="none" stroke="#ffc880" stroke-width="2.2" filter="url(#bh-fine)"/>
+    <circle cx="66" cy="44" r="19.5" fill="#000"/>
+    <circle cx="66" cy="44" r="20" fill="none" stroke="#fff4dc" stroke-width=".9"/>
+    <ellipse cx="66" cy="46" rx="64" ry="5.5" fill="url(#bh-disk)" filter="url(#bh-soft)" opacity=".85"/>
+    <ellipse cx="66" cy="46" rx="62" ry="2.1" fill="url(#bh-disk)" filter="url(#bh-fine)"/>
+    <ellipse cx="66" cy="46" rx="50" ry=".7" fill="#fffaf0"/>
+  </svg>
+  <span id="hole-count"></span>
+  <button id="hole-hit" title="Black hole. Drag a card here to hide it. Click to see hidden cards." aria-label="Black hole"></button>
+</div>
+
+<dialog id="dlg-hole">
+  <h2>Black hole</h2>
+  <p>These cards are hidden. Take a card out to show it again.</p>
+  <div id="hole-list"></div>
+  <div class="row"><button class="btn" data-close>Close</button></div>
+</dialog>
+
+<div id="ctx" role="menu"></div>
+
+<dialog id="dlg-settings">
+  <h2>Settings</h2>
+  <label for="hours">Show sessions active in the last (hours)</label>
+  <input id="hours" type="number" min="1" max="2160">
+  <div class="row"><button class="btn" data-close>Cancel</button><button class="btn" id="settings-save">Save</button></div>
+</dialog>
+
+<script>
+const LABELS = { claude: "Claude", codex: "ChatGPT", chatgpt: "ChatGPT" };
+const filterKey = (s) => data?.plugins?.[s.provider]?.filters?.[s.surface] ? `${s.provider}-${s.surface}` : s.provider;
+const APP_ICON = (name) => `<img class="src" src="/icons/${name}.png" alt="">`;
+const ICONS = { claude: APP_ICON("claude"), chatgpt: APP_ICON("chatgpt"), codex: APP_ICON("chatgpt") };
+function applyPlugins(plugins) {
+  for (const [name, p] of Object.entries(plugins)) {
+    LABELS[name] = p.label;
+    for (const [surface, label] of Object.entries(p.filters || {})) LABELS[`${name}-${surface}`] = label;
+    if (p.icon) ICONS[name] = p.icon;
+    if (p.hue != null) SPARK_HUES[name] = p.hue;
+  }
+}
+const toneStyle = (provider) => {
+  const hue = data?.plugins?.[provider]?.hue;
+  return hue == null ? "" : ` style="--tone: hsl(${Number(hue)} var(--plug-s) var(--plug-l))"`;
+};
+// The tab icon is a small black hole. It gains a dot when a session is unread (blue) or needs you (orange).
+function favicon(dot) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+    <defs><radialGradient id="g"><stop offset=".55" stop-color="#ffb347" stop-opacity=".9"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="d" x1="0" x2="1"><stop offset="0" stop-color="#ff7a1a" stop-opacity="0"/><stop offset=".2" stop-color="#ff9a3a"/><stop offset=".5" stop-color="#fff3d6"/><stop offset=".8" stop-color="#ff9a3a"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></linearGradient></defs>
+    <rect width="64" height="64" rx="14" fill="#0b0b12"/>
+    <circle cx="32" cy="31" r="24" fill="url(#g)"/>
+    <path d="M13 34 C13 6 51 6 51 34" fill="none" stroke="#ffe0a8" stroke-width="5"/>
+    <path d="M16 35 C18 52 46 52 48 35" fill="none" stroke="#ffb866" stroke-width="3"/>
+    <circle cx="32" cy="32" r="15" fill="#000"/>
+    <ellipse cx="32" cy="35" rx="31" ry="4.2" fill="url(#d)"/>
+    <ellipse cx="32" cy="35" rx="26" ry="1.3" fill="#fffaf0"/>
+    ${dot ? `<circle cx="50" cy="14" r="11" fill="${dot}" stroke="#0b0b12" stroke-width="3"/>` : ""}
+  </svg>`;
+  const href = "data:image/svg+xml," + encodeURIComponent(svg);
+  if ($("favicon").href !== href) $("favicon").href = href;
+}
+const RANK = { attention: 0, unread: 1, unknown: 2, working: 3, idle: 4 };
+let data = null, lastKey = "", dragging = null;
+let search = "", needsMe = false;
+const expanded = new Set(), vanishing = new Set();
+let hidden = new Set();
+try { hidden = new Set(JSON.parse(localStorage.getItem("spog-hidden") || "[]")); } catch (e) {}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = (id) => document.getElementById(id);
+
+function ago(ms, now) {
+  if (!ms) return "";
+  const s = Math.max(0, (now - ms) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+
+function visual(s) {
+  if (s.stale || s.status === "unknown") return "unknown";
+  if (s.status === "working") return "working";
+  if (s.status === "attention") return "attention";
+  return s.unread ? "unread" : "idle";
+}
+
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const json = await res.json();
+  if (json.message) toast(json.message);
+  if (json.sessions) { data = json; render(true); }
+  return json;
+}
+
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text; el.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (el.style.display = "none"), 4000);
+}
+
+function card(s, now) {
+  const v = visual(s), open = expanded.has(s.id);
+  const mark = v === "working" ? '<span class="spin" title="Working"></span>'
+    : v === "attention" ? '<span class="dot attention" title="Needs you"></span>'
+    : v === "unknown" ? '<span class="dot unknown" title="Status unknown"></span>'
+    : v === "unread" ? '<span class="dot unread" title="Unread"></span>' : "";
+  const tip = esc((LABELS[s.provider] || s.provider) + (s.surface ? " · " + s.surface : ""));
+  let html = `<div class="card is-${v}${open ? " open" : ""}" data-id="${esc(s.id)}" data-provider="${esc(s.provider)}"${toneStyle(s.provider)}>
+    <div class="line1"><span class="mark">${mark}</span><span class="title" title="${esc(s.title)}">${esc(s.title)}</span>
+      <span title="${tip}">${ICONS[s.provider] || ""}</span>
+      ${s.stale ? '<span class="stale-label">stale</span>' : ""}
+      <span class="when">${ago(s.updated_at, now)}</span>
+      <button class="toggle" data-act="toggle" title="${open ? "Collapse" : "Expand"}">${open ? "▾" : "▸"}</button></div>`;
+  if (!open) {
+    html += `<div class="snip user">${s.last_user ? '<span class="who">you: </span>' + esc(s.last_user.slice(0, 300)) : "&nbsp;"}</div>
+      <div class="snip reply">${esc(s.last_reply.slice(0, 400)) || "&nbsp;"}</div>`;
+  } else {
+    const d = s.detail || {};
+    const meta = [s.cwd && `<code>${esc(s.cwd)}</code>`, d.model && esc(d.model), d.process && "process " + esc(d.process),
+      d.tmux && "tmux " + esc(d.tmux)].filter(Boolean).join(" · ");
+    const options = ['<option value="">No folder</option>'].concat(
+      data.folders.map((f) => `<option${f === s.folder ? " selected" : ""}>${esc(f)}</option>`)).join("");
+    html += `<div class="more">
+      ${s.attention_reason ? `<h4>Needs you</h4><p class="need">${esc(s.attention_reason)}</p>` : ""}
+      ${s.status_reason && !s.attention_reason ? `<p>${esc(s.status_reason)}</p>` : ""}
+      <h4>Latest message from you</h4><p>${esc(s.last_user) || "—"}</p>
+      <h4>Latest response</h4><p>${esc(s.last_reply) || "—"}</p>
+      ${meta ? `<div class="meta">${meta}</div>` : ""}
+      <div class="actions"><button class="btn" data-act="open">Open</button>
+        <button class="btn" data-act="mark">${s.unread ? "Mark read" : "Mark unread"}</button>
+        <button class="btn" data-act="toss">Toss in black hole</button>
+        <select data-act="folder" title="Folder">${options}</select></div></div>`;
+  }
+  return html + "</div>";
+}
+
+function render(force) {
+  if (!data || dragging) return;
+  if (data.plugins) applyPlugins(data.plugins);
+  if (!force && ($("main").contains(document.activeElement) || window.getSelection()?.toString())) return;
+  const key = JSON.stringify([data.sessions, data.folders, data.providers, search, needsMe, [...expanded], [...hidden], Math.floor(data.now / 30000)]);
+  if (!force && key === lastKey) return;
+  lastKey = key;
+
+  const providers = [...new Set(data.sessions.map(filterKey))].sort();
+  $("filters").innerHTML = providers.map((p) =>
+    `<button class="chip" data-filter="${esc(p)}" aria-pressed="${!hidden.has(p)}">${esc(LABELS[p] || p)}</button>`).join("");
+
+  const tossed = data.sessions.filter((s) => s.tossed);
+  $("hole-count").textContent = tossed.length || "";
+  $("hole-list").innerHTML = tossed.map((s) => `<div class="tossed-row">${ICONS[s.provider] || ""}<span class="title">${esc(s.title)}</span>
+    <span class="when">${ago(s.updated_at, data.now)}</span><button class="btn" data-untoss="${esc(s.id)}">Take out</button></div>`).join("")
+    || '<div class="empty">The black hole is empty.</div>';
+  for (const s of tossed) vanishing.delete(s.id);
+  const shown = data.sessions.filter((s) => !hidden.has(filterKey(s)) && !s.tossed && !vanishing.has(s.id)
+    && (!needsMe || s.status === "attention" || s.unread)
+    && (!search || [s.title, s.last_user, s.last_reply, s.cwd, s.provider, s.folder].join(" ").toLowerCase().includes(search)));
+  const count = (v) => shown.filter((s) => visual(s) === v).length;
+  $("counts").innerHTML = `<span><b>${shown.length}</b> sessions</span><span><b>${count("working")}</b> working</span>
+    <span><b>${count("attention")}</b> need you</span><span><b>${count("unread")}</b> unread</span>`;
+  favicon(count("attention") ? "#ff8a1f" : count("unread") ? "#3b82f6" : null);
+  document.title = (count("attention") + count("unread") ? `(${count("attention") + count("unread")}) ` : "") + "SPOG";
+
+  const previousOrder = new Map([...document.querySelectorAll("#main .card")].map((el, index) => [el.dataset.id, index]));
+  shown.sort((a, b) => {
+    if (expanded.size && previousOrder.has(a.id) && previousOrder.has(b.id)) return previousOrder.get(a.id) - previousOrder.get(b.id);
+    if (expanded.size && previousOrder.has(a.id)) return -1;
+    if (expanded.size && previousOrder.has(b.id)) return 1;
+    return RANK[visual(a)] - RANK[visual(b)] || b.updated_at - a.updated_at;
+  });
+  const groups = data.folders.map((f) => [f, shown.filter((s) => s.folder === f)]);
+  groups.push([null, shown.filter((s) => !data.folders.includes(s.folder))]);
+  const scroll = new Map([...document.querySelectorAll("#main .card")].map((el) => [el.dataset.id, [...el.querySelectorAll(".more p")].map((p) => p.scrollTop)]));
+  const reading = [...document.querySelectorAll("#main .card.open")].find((el) => el.getBoundingClientRect().bottom > 0);
+  const anchor = reading && { id: reading.dataset.id, top: reading.getBoundingClientRect().top };
+  $("main").innerHTML = groups.map(([name, list]) => {
+    if (name === null && !list.length && data.folders.length) return "";
+    const head = name === null ? (data.folders.length ? "Unfiled" : "Sessions") : esc(name);
+    const remove = name === null ? "" : `<button data-remove="${esc(name)}" title="Remove folder">✕</button>`;
+    return `<section data-folder="${esc(name ?? "")}"><div class="folder-head">${head}<span class="n">${list.length}</span>${remove}</div>
+      ${list.length ? `<div class="grid">${list.map((s) => card(s, data.now)).join("")}</div>` : '<div class="empty">Drag a session here.</div>'}</section>`;
+  }).join("") || '<div class="empty">No sessions in this time window.</div>';
+  document.querySelectorAll("#main .card").forEach((el) => {
+    el.querySelectorAll(".more p").forEach((p, i) => (p.scrollTop = scroll.get(el.dataset.id)?.[i] || 0));
+    if (anchor?.id === el.dataset.id) window.scrollBy(0, el.getBoundingClientRect().top - anchor.top);
+  });
+
+  $("footer").innerHTML = data.providers.map((p) =>
+    `<span class="p${p.offline ? " off" : p.ok ? "" : " bad"}">${esc(LABELS[p.name] || p.name)}${p.message ? ": " + esc(p.message) : ""}</span>`).join("");
+}
+
+async function refresh() {
+  try {
+    data = await (await fetch("/api/state")).json();
+    render(false);
+  } catch (e) {
+    $("footer").innerHTML = '<span class="bad">The SPOG server does not respond.</span>';
+    lastKey = "";
+  }
+}
+
+$("search").addEventListener("input", (event) => { search = event.target.value.trim().toLowerCase(); render(true); });
+$("needs-me").addEventListener("click", () => { needsMe = !needsMe; $("needs-me").setAttribute("aria-pressed", String(needsMe)); render(true); });
+
+$("main").addEventListener("click", (ev) => {
+  const remove = ev.target.closest("[data-remove]");
+  if (remove) {
+    if (confirm(`Remove the folder "${remove.dataset.remove}"? Its sessions become unfiled.`)) post("/api/folders/remove", { name: remove.dataset.remove });
+    return;
+  }
+  const el = ev.target.closest(".card");
+  if (!el || suppressClick) return;
+  const id = el.dataset.id, act = ev.target.closest("[data-act]")?.dataset.act;
+  const s = data.sessions.find((x) => x.id === id);
+  if (act === "toggle") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(true); }
+  else if (act === "mark") post("/api/mark", { id, unread: !s.unread });
+  else if (act === "toss") swallow(id);
+  else if (act === "folder") return;
+  else if (act === "open" || !expanded.has(id)) post("/api/open", { id });
+});
+$("main").addEventListener("change", (ev) => {
+  if (ev.target.dataset.act === "folder") post("/api/assign", { id: ev.target.closest(".card").dataset.id, folder: ev.target.value || null });
+});
+// Cards are dragged with pointer events, not native drag and drop. The card itself moves, and its
+// rectangle (not the cursor) decides the drop target.
+let grab = null, suppressClick = false;
+const overlap = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+
+function lift(el) {
+  const r = el.getBoundingClientRect();
+  const slot = document.createElement("div");
+  slot.className = "slot";
+  slot.style.height = r.height + "px";
+  el.replaceWith(slot);
+  Object.assign(el.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+  el.classList.add("lifted");
+  document.body.appendChild(el);
+  return slot;
+}
+
+function dropTarget(g) {
+  const r = g.el.getBoundingClientRect(), core = holeHit.getBoundingClientRect();
+  if (g.travel > 30 && overlap(r, core) > 0) return { hole: true };
+  let best = null, bestArea = 0;
+  for (const sec of document.querySelectorAll("main section")) {
+    if (sec === g.home) continue;
+    const s = sec.getBoundingClientRect();
+    const depth = Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top), area = overlap(r, s);
+    if (depth >= 24 && area > bestArea) { best = sec; bestArea = area; }
+  }
+  return { section: best };
+}
+
+function showTarget(target) {
+  document.querySelectorAll("section.drop").forEach((s) => s !== target.section && s.classList.remove("drop"));
+  target.section?.classList.add("drop");
+  hole.classList.toggle("over", !!target.hole);
+  pullTarget = target.hole ? 1 : 0;
+}
+
+function endGrab(commit) {
+  const g = grab;
+  grab = null;
+  window.removeEventListener("pointermove", onGrabMove);
+  window.removeEventListener("pointerup", onGrabUp);
+  if (!g || !g.el.classList.contains("lifted")) return;
+  suppressClick = true;
+  setTimeout(() => (suppressClick = false), 0);
+  const target = commit ? dropTarget(g) : {};
+  showTarget({});
+  document.body.classList.remove("dragging");
+  dragging = null;
+  if (target.hole) return swallow(g.id, g.el);
+  g.el.remove();
+  if (target.section) post("/api/assign", { id: g.id, folder: target.section.dataset.folder || null });
+  else render(true);
+}
+
+function onGrabMove(ev) {
+  const g = grab;
+  if (!g) return;
+  const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+  g.travel = Math.max(g.travel, Math.hypot(dx, dy));
+  if (!g.el.classList.contains("lifted")) {
+    if (g.travel < 6) return;
+    if (!g.el.isConnected) g.el = document.querySelector(`.card[data-id="${CSS.escape(g.id)}"]`);
+    if (!g.el) return endGrab(false);
+    g.home = g.el.closest("section");
+    g.rect = g.el.getBoundingClientRect();
+    lift(g.el);
+    dragging = g.id;
+    document.body.classList.add("dragging");
+  }
+  g.el.style.left = g.rect.left + dx + "px";
+  g.el.style.top = g.rect.top + dy + "px";
+  if (ev.clientY < 50) window.scrollBy(0, -14);
+  else if (ev.clientY > innerHeight - 50) window.scrollBy(0, 14);
+  showTarget(dropTarget(g));
+  const r = g.el.getBoundingClientRect(), hc = holeCenter();
+  const dxh = hc.x - (r.left + r.width / 2), dyh = hc.y - (r.top + r.height / 2);
+  const k = Math.max(0, 1 - Math.hypot(dxh, dyh) / 420) ** 2, a = Math.atan2(dyh, dxh) * 180 / Math.PI;
+  g.el.style.transform = `rotate(${a}deg) scale(${1.02 + 0.2 * k}, ${1.02 - 0.12 * k}) rotate(${-a + 1.2}deg)`;
+  pullTarget = Math.max(pullTarget, k * 0.9);
+}
+const onGrabUp = () => endGrab(true);
+
+$("main").addEventListener("pointerdown", (ev) => {
+  const el = ev.target.closest(".card");
+  if (!el || ev.button !== 0 || ev.ctrlKey || ev.target.closest("button, select, .more")) return;
+  grab = { el, id: el.dataset.id, x: ev.clientX, y: ev.clientY, travel: 0 };
+  window.addEventListener("pointermove", onGrabMove);
+  window.addEventListener("pointerup", onGrabUp);
+});
+window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && grab) endGrab(false); });
+$("main").addEventListener("dragstart", (ev) => ev.preventDefault());
+window.addEventListener("blur", () => grab && endGrab(false));
+
+$("filters").addEventListener("click", (ev) => {
+  const p = ev.target.dataset.filter;
+  if (!p) return;
+  hidden.has(p) ? hidden.delete(p) : hidden.add(p);
+  try { localStorage.setItem("spog-hidden", JSON.stringify([...hidden])); } catch (e) {}
+  render(true);
+});
+document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+$("btn-folders").addEventListener("click", () => { $("folder-text").value = ""; $("dlg-folders").showModal(); });
+$("folder-save").addEventListener("click", async () => {
+  const names = $("folder-text").value.split("\n").map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+  await post("/api/folders/add", { names });
+  $("dlg-folders").close();
+});
+const THEMES = ["system", "light", "dark"];
+const themeChoice = () => document.documentElement.dataset.theme || "system";
+const isDark = () => themeChoice() === "dark" || (themeChoice() === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+function setTheme(choice) {
+  if (choice === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = choice;
+  try { localStorage.setItem("spog-theme", choice); } catch (e) {}
+  $("btn-theme").textContent = { system: "Theme: system", light: "Theme: light", dark: "Theme: dark" }[choice];
+}
+setTheme(themeChoice());
+$("btn-theme").addEventListener("click", () => setTheme(THEMES[(THEMES.indexOf(themeChoice()) + 1) % 3]));
+$("btn-settings").addEventListener("click", () => {
+  $("hours").value = data?.config.window_hours ?? 48;
+  $("dlg-settings").showModal();
+});
+$("settings-save").addEventListener("click", async () => {
+  const body = { window_hours: Number($("hours").value) || 48 };
+  await post("/api/config", body);
+  $("dlg-settings").close();
+});
+
+const hole = $("hole"), holeHit = $("hole-hit");
+let pull = 0, pullTarget = 0, flash = 0, holeClock = 0;
+
+const holeCenter = () => { const r = hole.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+// Sparks are drawn in WebGL. Bright streaks go to an offscreen texture that fades each frame (the trails).
+// That texture is then blurred at half, quarter and eighth size, and the blurs are added back as bloom.
+const SPARK_HUES = { claude: 33, chatgpt: 158, codex: 158 };
+const fx = $("fx");
+let sparks = [], fxRunning = false, fxLast = 0, fxCool = 0, fxGL = null;
+
+function hsl(hue, s, l) {
+  const f = (n) => { const k = (n + hue / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+}
+
+function fxSetup() {
+  const gl = fx.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+  if (!gl) return null;
+  const build = (vsSrc, fsSrc) => {
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { console.warn(gl.getShaderInfoLog(sh)); return null; }
+      gl.attachShader(prog, sh);
+    }
+    gl.bindAttribLocation(prog, 0, "a"); gl.bindAttribLocation(prog, 1, "c");
+    gl.linkProgram(prog);
+    return gl.getProgramParameter(prog, gl.LINK_STATUS) ? prog : null;
+  };
+  const QUAD = "attribute vec2 a; varying vec2 v; void main(){ v = a*.5+.5; gl_Position = vec4(a, 0., 1.); }";
+  const P = "precision mediump float; varying vec2 v; uniform sampler2D t;";
+  const g = { gl,
+    line: build("attribute vec2 a; attribute vec4 c; uniform vec2 res; varying vec4 col; void main(){ col = c; gl_Position = vec4(a/res*2.-1., 0., 1.); gl_Position.y = -gl_Position.y; }",
+      "precision mediump float; varying vec4 col; void main(){ gl_FragColor = col; }"),
+    fade: build(QUAD, P + "uniform float k; void main(){ gl_FragColor = max(texture2D(t, v)*k-.004, 0.); }"),
+    copy: build(QUAD, P + "uniform vec2 px; void main(){ gl_FragColor = .25*(texture2D(t, v+px*vec2(.5,.5))+texture2D(t, v+px*vec2(-.5,.5))+texture2D(t, v+px*vec2(.5,-.5))+texture2D(t, v+px*vec2(-.5,-.5))); }"),
+    blur: build(QUAD, P + "uniform vec2 d; void main(){ vec4 s = texture2D(t, v)*.2270270; s += (texture2D(t, v+d*1.3846154)+texture2D(t, v-d*1.3846154))*.3162162; s += (texture2D(t, v+d*3.2307692)+texture2D(t, v-d*3.2307692))*.0702703; gl_FragColor = s; }"),
+    mix: build(QUAD, P + "uniform sampler2D b1; uniform sampler2D b2; uniform sampler2D b3; uniform float lightPage;" +
+      "void main(){ vec3 core = texture2D(t, v).rgb; vec3 glow = texture2D(b1, v).rgb*.75+texture2D(b2, v).rgb*.8+texture2D(b3, v).rgb*.7;" +
+      "vec3 c = 1.-exp(-(core*1.3+glow)*1.25); float m = max(c.r, max(c.g, c.b)); float a = mix(m, pow(m, .6), lightPage);" +
+      "vec3 n = c/max(m, 1e-4); gl_FragColor = vec4(mix(n, n*n*n*.9, lightPage)*a, a); }"),
+  };
+  if (!g.line || !g.fade || !g.copy || !g.blur || !g.mix) return null;
+  g.quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, g.quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  g.verts = gl.createBuffer();
+  g.targets = {};
+  return g;
+}
+
+function fxTarget(g, name, w, h) {
+  const gl = g.gl, old = g.targets[name];
+  if (old && old.w === w && old.h === h) return old;
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, val);
+  const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return (g.targets[name] = { tex, fbo, w, h });
+}
+
+function fxPass(g, prog, src, dst, uniforms = {}) {
+  const gl = g.gl;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fbo : null);
+  gl.viewport(0, 0, dst ? dst.w : fx.width, dst ? dst.h : fx.height);
+  gl.useProgram(prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.tex);
+  gl.uniform1i(gl.getUniformLocation(prog, "t"), 0);
+  for (const [name, val] of Object.entries(uniforms)) {
+    const loc = gl.getUniformLocation(prog, name);
+    if (val.tex) { gl.activeTexture(gl.TEXTURE0 + val.unit); gl.bindTexture(gl.TEXTURE_2D, val.tex); gl.uniform1i(loc, val.unit); }
+    else if (val.length === 2) gl.uniform2f(loc, val[0], val[1]);
+    else gl.uniform1f(loc, val);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, g.quad);
+  gl.enableVertexAttribArray(0); gl.disableVertexAttribArray(1);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.disable(gl.BLEND);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// Sparks live in the black hole shader's world: horizon radius 1, disk from RIN to ROUT in the y = 0 plane.
+// Each spark spirals into a tilted orbit plane, gathers into a loose bundle behind a shared lead angle, and the
+// bundle spirals into the centre. All sparks from one card end together. Sparks behind the shadow are hidden;
+// sparks seen through the disk are dimmed. Lensing is not modelled.
+const FX_STEPS = 5, FX_FALL = 0.9, HOLE_RIN = 2.6, HOLE_ROUT = 9.6, HOLE_SHADOW = 2.6, HOLE_DIST = 22, HOLE_FOV = 0.62;
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const wrapAngle = (x) => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+const fallSpin = (q, orbit, r) => Math.min(1 + 4 * q, (orbit / Math.max(r, 0.4)) ** 1.3);
+const sparkOrbit = (s, u) => s.orbit + (s.tight - s.orbit) * smoothstep(0.3, 0.75, u);
+const sparkRadius = (s, u) => { const o = sparkOrbit(s, u); const q = Math.max(0, 1 - (s.T - s.t) / FX_FALL); return (o + (s.r0 - o) * Math.exp(-6 * u)) * (1 - q * q); };
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+
+// Same camera as the shader. `px` is screen pixels per shader uv unit.
+function holeCamera() {
+  const el = 0.115 + 0.03 * Math.sin(holeClock * 0.23), roll = 0.1 + 0.03 * Math.sin(holeClock * 0.17);
+  const ro = [0, Math.sin(el) * HOLE_DIST, Math.cos(el) * HOLE_DIST], r = hole.getBoundingClientRect();
+  return { ro, rt: [1, 0, 0], up: [0, Math.cos(el), -Math.sin(el)], fw: [0, -Math.sin(el), -Math.cos(el)],
+    c: Math.cos(roll), s: Math.sin(roll), px: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+function project(cam, P) {
+  const d = [P[0] - cam.ro[0], P[1] - cam.ro[1], P[2] - cam.ro[2]], z = Math.max(0.5, dot3(d, cam.fw));
+  const sx = dot3(d, cam.rt) / z / HOLE_FOV, sy = dot3(d, cam.up) / z / HOLE_FOV;
+  return [cam.x + (cam.c * sx - cam.s * sy) * cam.px, cam.y - (cam.s * sx + cam.c * sy) * cam.px];
+}
+// The world point at the hole's depth that lands on screen point (x, y).
+function unproject(cam, x, y) {
+  const ux = (x - cam.x) / cam.px, uy = -(y - cam.y) / cam.px, sx = cam.c * ux + cam.s * uy, sy = -cam.s * ux + cam.c * uy;
+  return [0, 1, 2].map((i) => cam.ro[i] + HOLE_DIST * (cam.fw[i] + HOLE_FOV * (sx * cam.rt[i] + sy * cam.up[i])));
+}
+function visibility(cam, P) {
+  if (Math.hypot(...P) < 1.2) return 0;
+  const d = [P[0] - cam.ro[0], P[1] - cam.ro[1], P[2] - cam.ro[2]], len = Math.hypot(...d), tca = -dot3(cam.ro, d) / len;
+  let v = 1;
+  if (len > tca) v = smoothstep(HOLE_SHADOW * 0.9, HOLE_SHADOW * 1.1, Math.sqrt(Math.max(0, dot3(cam.ro, cam.ro) - tca * tca)));
+  if (P[1] * cam.ro[1] < 0) {
+    const f = cam.ro[1] / (cam.ro[1] - P[1]), rr = Math.hypot(cam.ro[0] + f * d[0], cam.ro[2] + f * d[2]);
+    v *= 1 - 0.7 * smoothstep(HOLE_RIN - 0.3, HOLE_RIN + 0.3, rr) * smoothstep(HOLE_ROUT + 0.5, HOLE_ROUT - 0.5, rr);
+  }
+  return v;
+}
+
+function fxFrame(now) {
+  const g = fxGL, gl = g.gl, dt = Math.min(0.033, (now - fxLast) / 1000); fxLast = now;
+  const scale = Math.min(devicePixelRatio || 1, 2);
+  const W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
+  if (fx.width !== W || fx.height !== H) { fx.width = W; fx.height = H; }
+  const data = [];
+  const groups = new Set(sparks.map((s) => s.group)), h = dt / FX_STEPS, cam = holeCamera();
+  const live = sparks.filter((s) => (s.delay -= dt) <= 0);
+  for (let k = 0; k < FX_STEPS; k++) {
+    for (const gr of groups) {
+      gr.t += h;
+      const q = Math.max(0, 1 - (gr.end - gr.t) / FX_FALL);
+      gr.th += gr.spin * fallSpin(q, gr.orbit, gr.orbit * (1 - q * q)) * h;
+    }
+    for (const s of live) {
+      if (s.dead) continue;
+      s.t += h;
+      const u = Math.min(1, s.t / s.T), r = sparkRadius(s, u), q = Math.max(0, 1 - (s.T - s.t) / FX_FALL), w = smoothstep(0.3, 0.75, u);
+      const own = s.spin * fallSpin(q, sparkOrbit(s, u), r), led = s.group.spin * fallSpin(q, s.group.orbit, r) + 5 * wrapAngle(s.group.th + s.lag - s.th);
+      s.th += ((1 - w) * own + w * led) * h;
+      const e1 = s.group.e1, e2 = s.group.e2, n = s.group.n, ht = s.h0 * Math.exp(-6 * u), cs = Math.cos(s.th) * r, sn = Math.sin(s.th) * r;
+      const P = [0, 1, 2].map((i) => cs * e1[i] + sn * e2[i] + ht * n[i]), x = s.x, y = s.y;
+      const [nx, ny] = project(cam, P);
+      const heat = Math.max(0, 1 - r / 24), power = Math.min(1, s.t * 6) * visibility(cam, P) * (0.36 + 0.55 * heat) * s.gain;
+      // Sparks whiten as they heat up near the hole.
+      const c = s.rgb.map((ch) => (ch + (1 - ch) * heat * heat * 0.55) * power);
+      const len = Math.hypot(nx - x, ny - y) || 1, ox = -(ny - y) / len * s.size * 0.5, oy = (nx - x) / len * s.size * 0.5;
+      for (const [vx, vy] of [[x + ox, y + oy], [x - ox, y - oy], [nx + ox, ny + oy], [nx + ox, ny + oy], [x - ox, y - oy], [nx - ox, ny - oy]]) data.push(vx, vy, c[0], c[1], c[2], power);
+      s.x = nx; s.y = ny;
+      if (u >= 1) { s.dead = true; flash = Math.min(1.4, flash + 0.007); }
+    }
+  }
+  sparks = sparks.filter((s) => !s.dead);
+
+  const trailA = fxTarget(g, fxFrame.flip ? "trailB" : "trailA", W, H), trailB = fxTarget(g, fxFrame.flip ? "trailA" : "trailB", W, H);
+  fxFrame.flip = !fxFrame.flip;
+  fxPass(g, g.fade, trailA, trailB, { k: Math.exp(-dt * 10) });
+  if (data.length) {
+    gl.useProgram(g.line);
+    gl.uniform2f(gl.getUniformLocation(g.line, "res"), innerWidth, innerHeight);
+    gl.bindBuffer(gl.ARRAY_BUFFER, g.verts);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.TRIANGLES, 0, data.length / 6);
+  }
+  let src = trailB;
+  const blurs = [];
+  for (const [i, div] of [2, 4, 8].entries()) {
+    const w = Math.max(2, W / div | 0), ht = Math.max(2, H / div | 0);
+    const a = fxTarget(g, "a" + i, w, ht), b = fxTarget(g, "b" + i, w, ht);
+    fxPass(g, g.copy, src, a, { px: [1 / src.w, 1 / src.h] });
+    fxPass(g, g.blur, a, b, { d: [1 / w, 0] });
+    fxPass(g, g.blur, b, a, { d: [0, 1 / ht] });
+    blurs.push(a); src = a;
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  fxPass(g, g.mix, trailB, null, { b1: { tex: blurs[0].tex, unit: 1 }, b2: { tex: blurs[1].tex, unit: 2 }, b3: { tex: blurs[2].tex, unit: 3 },
+    lightPage: isDark() ? 0 : 1 });
+
+  fxCool = sparks.length ? 0 : fxCool + 1;
+  if (fxCool < 80) return requestAnimationFrame(fxFrame);
+  fxRunning = false;
+  for (const name of ["trailA", "trailB"]) { gl.bindFramebuffer(gl.FRAMEBUFFER, g.targets[name].fbo); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
+function emitSparks(rect, count, provider, fromRight, sweep) {
+  if (fxGL === null) fxGL = fxSetup() || false;
+  if (!fxGL) return;
+  const hc = holeCenter(), cam = holeCamera(), base = SPARK_HUES[provider] ?? 22;
+  const reach = Math.max(...[[rect.left, rect.top], [rect.right, rect.top], [rect.left, rect.bottom], [rect.right, rect.bottom]].map(([cx, cy]) => Math.hypot(hc.x - cx, hc.y - cy)));
+  const end = sweep + 2.6 + reach / 1000, dir = Math.random() < 0.5 ? -1 : 1;
+  const zr = 2 * Math.random() - 1, az = 2 * Math.PI * Math.random(), n = [Math.sqrt(1 - zr * zr) * Math.cos(az), zr, Math.sqrt(1 - zr * zr) * Math.sin(az)];
+  const e1 = norm3(cross3(n, Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), e2 = cross3(n, e1);
+  const C = unproject(cam, (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+  const group = { t: 0, end, n, e1, e2, orbit: 10, spin: dir * 7.5, th: Math.atan2(dot3(C, e2), dot3(C, e1)) };
+  for (let i = 0; i < count; i++) {
+    const x = rect.left + Math.random() * rect.width, y = rect.top + Math.random() * rect.height, roll = Math.random();
+    // Most sparks stay near the source colour. A few drift further in hue, and a few are white-hot.
+    const hue = base + (roll < 0.12 ? (Math.random() - 0.5) * 110 : (Math.random() - 0.5) * 44);
+    const rgb = roll > 0.92 ? hsl(hue, 0.35, 0.9) : hsl((hue + 360) % 360, 0.85 + Math.random() * 0.15, 0.42 + Math.random() * 0.26);
+    const P = unproject(cam, x, y), pa = dot3(P, e1), pb = dot3(P, e2);
+    const delay = sweep * (fromRight ? rect.right - x : x - rect.left) / rect.width + Math.random() * 0.03, trail = Math.random() ** 1.5;
+    sparks.push({ x, y, r0: Math.max(0.1, Math.hypot(pa, pb)), th: Math.atan2(pb, pa), h0: dot3(P, n), group, lag: -dir * trail * 1.4,
+      t: 0, T: end - delay, orbit: 7.5 + Math.random() * 5.5, tight: 9 + trail * 2 + Math.random() * 1.1, spin: dir * (6 + Math.random() * 3),
+      rgb, gain: 0.6 + Math.random() * 0.7, size: 0.45 + Math.random() ** 2 * 0.8, delay });
+  }
+  fxCool = 0;
+  if (!fxRunning) { fxRunning = true; fxLast = performance.now(); requestAnimationFrame(fxFrame); }
+}
+
+// The card burns away from the edge nearest the hole. Sparks leave each part of the card as the edge passes it.
+function dissolve(el) {
+  const r = el.getBoundingClientRect(), fromRight = holeCenter().x >= r.left + r.width / 2, sweep = 0.45;
+  emitSparks(r, 460, el.dataset.provider, fromRight, sweep);
+  el.animate([{ clipPath: "inset(0 0 0 0)", filter: "brightness(1)" },
+    { clipPath: fromRight ? "inset(0 100% 0 0)" : "inset(0 0 0 100%)", filter: "brightness(1.8)" }],
+    { duration: sweep * 1000, easing: "linear", fill: "forwards" }).onfinish = () => el.remove();
+}
+
+// Sends a card into the black hole. `el` is the card when it is already lifted from the page.
+function swallow(id, el) {
+  expanded.delete(id);
+  vanishing.add(id);
+  el = el || document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (el && !still) {
+    if (!el.classList.contains("lifted")) lift(el);
+    pull = Math.max(pull, 1.2);
+    dissolve(el);
+  } else { el?.remove(); flash = 1; }
+  post("/api/toss", { id, tossed: true });
+}
+
+let ctxId = null;
+const hideCtx = () => { $("ctx").style.display = "none"; ctxId = null; };
+$("main").addEventListener("contextmenu", (ev) => {
+  const el = ev.target.closest(".card");
+  if (!el || grab) return;
+  ev.preventDefault();
+  ctxId = el.dataset.id;
+  const m = $("ctx"), s = data.sessions.find((x) => x.id === ctxId);
+  if (!s) return;
+  const item = (act, label, folder) => `<button role="menuitem" data-ctx="${act}"${folder === undefined ? "" : ` data-folder="${esc(folder)}"`}>${label}</button>`;
+  m.innerHTML = item("toggle", expanded.has(s.id) ? "Collapse" : "Expand") + item("open", "Open")
+    + item("mark", s.unread ? "Mark read" : "Mark unread") + item("toss", "Toss in black hole")
+    + (data.folders.length ? '<hr><div class="label">Folder</div>'
+      + ["", ...data.folders].map((f) => item("folder", ((s.folder || "") === f ? "✓ " : "") + (esc(f) || "No folder"), f)).join("") : "");
+  m.style.display = "block";
+  m.style.left = Math.min(ev.clientX, innerWidth - m.offsetWidth - 4) + "px";
+  m.style.top = Math.min(ev.clientY, innerHeight - m.offsetHeight - 4) + "px";
+});
+$("ctx").addEventListener("click", (ev) => {
+  const id = ctxId;
+  hideCtx();
+  const act = ev.target.dataset.ctx, s = data.sessions.find((x) => x.id === id);
+  if (!act || !s) return;
+  if (act === "toggle") { expanded.has(id) ? expanded.delete(id) : expanded.add(id); render(true); }
+  else if (act === "open") post("/api/open", { id });
+  else if (act === "mark") post("/api/mark", { id, unread: !s.unread });
+  else if (act === "toss") swallow(id);
+  else if (act === "folder") post("/api/assign", { id, folder: ev.target.dataset.folder || null });
+});
+document.addEventListener("pointerdown", (ev) => { if (!$("ctx").contains(ev.target)) hideCtx(); });
+window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideCtx(); });
+window.addEventListener("blur", hideCtx);
+window.addEventListener("scroll", hideCtx, true);
+
+holeHit.addEventListener("click", () => $("dlg-hole").showModal());
+holeHit.addEventListener("mouseenter", () => (pullTarget = 0.5));
+holeHit.addEventListener("mouseleave", () => (pullTarget = 0));
+// Ray-marched black hole: light paths bend around the hole, so the far side of the disk shows above and below it.
+const FRAG = `precision highp float;
+uniform vec2 uRes; uniform float uTime; uniform float uPull; uniform float uFlash;
+const float RIN = 2.6; const float ROUT = 9.6; const float LOOP = 26.;
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++) { s += a*noise(p); p = p*2.03+7.1; a *= .5; } return s; }
+vec3 heat(float t){
+  vec3 c = mix(vec3(.50, .05, .01), vec3(1., .36, .05), smoothstep(0., .35, t));
+  c = mix(c, vec3(1., .76, .40), smoothstep(.3, .65, t));
+  return mix(c, vec3(.90, .94, 1.), smoothstep(.62, 1., t));
+}
+float swirl(float r, float ang, float tt){
+  float a = ang+tt*2.4/pow(r, 1.5);
+  vec2 q = vec2(cos(a), sin(a));
+  float n = .5*fbm(vec2(r*2.6, q.x*2.2)+3.)+.5*fbm(vec2(r*2.6+17., q.y*2.2));
+  float fine = .5+.5*sin(r*24.+7.*fbm(vec2(r*1.4, q.x*3.+q.y*2.)));
+  return n*(.6+.4*fine);
+}
+vec4 disk(vec3 p){
+  float r = length(p.xz), t = (r-RIN)/(ROUT-RIN);
+  if (t < 0. || t > 1.) return vec4(0.);
+  float ang = atan(p.z, p.x), f = fract(uTime/LOOP);
+  // The disk shears as it turns. Two copies with offset clocks are cross-faded so the pattern never winds up.
+  float n = mix(swirl(r, ang, f*LOOP), swirl(r, ang, fract(f+.5)*LOOP), abs(1.-2.*f));
+  float temp = pow(1.-t, 1.6), side = -p.x/r;
+  float dop = pow(1.+.42*side, 3.);
+  float edge = smoothstep(0., .05, t)*smoothstep(1., .45, t);
+  float I = edge*(.07+2.3*temp)*(.22+2.6*n*n)*dop*(1.+uPull*.6);
+  vec3 c = heat(clamp(temp*.85+.16*side+n*.3-.12, 0., 1.));
+  return vec4(c*I, clamp(edge*(.22+.9*n)*(.4+temp), 0., 1.));
+}
+vec3 stars(vec2 s, float scale, float cut, float size){
+  vec2 g = s*scale, id = floor(g), f = fract(g)-.5;
+  float h = hash(id);
+  vec2 off = (vec2(hash(id+7.3), hash(id+1.7))-.5)*.7;
+  float tw = .7+.3*sin(uTime*(1.+3.*hash(id+2.2))+h*50.);
+  return step(cut, h)*smoothstep(size, 0., length(f-off))*mix(vec3(1., .8, .6), vec3(.7, .85, 1.), hash(id+4.))*(.5+2.*hash(id+9.))*tw;
+}
+vec3 sky(vec3 d){
+  vec2 s = vec2(atan(d.z, d.x), asin(clamp(d.y, -1., 1.)));
+  vec3 c = stars(s, 34., .84, .10)+stars(s+3.1, 80., .90, .14)*.6;
+  c += vec3(.16, .07, .26)*pow(fbm(s*2.5+vec2(2., 5.)), 3.)*1.6;
+  c += vec3(.03, .10, .18)*pow(fbm(s*4.+9.), 4.)*2.2;
+  return c;
+}
+void main(){
+  vec2 uv = (gl_FragCoord.xy-.5*uRes)/uRes.y;
+  float roll = .10+.03*sin(uTime*.17);
+  vec2 sv = mat2(cos(roll), -sin(roll), sin(roll), cos(roll))*uv;
+  float el = .115+.03*sin(uTime*.23);
+  vec3 ro = vec3(0., sin(el), cos(el))*22.;
+  vec3 fw = normalize(-ro), rt = normalize(cross(fw, vec3(0., 1., 0.))), up = cross(rt, fw);
+  vec3 v = normalize(fw+(sv.x*rt+sv.y*up)*.62), p = ro;
+  vec3 hv = cross(p, v); float h2 = dot(hv, hv);
+  vec3 col = vec3(0.); float acc = 0., hit = 0.;
+  for (int i = 0; i < 170; i++) {
+    float r2 = dot(p, p), r = sqrt(r2);
+    if (r < 1.) { hit = 1.; break; }
+    if (r > 36.) break;
+    float dt = clamp(.085*r, .035, 1.4);
+    v += -1.5*h2*p/(r2*r2*r)*dt;
+    vec3 np = p+v*dt;
+    if (p.y*np.y < 0.) { vec4 d = disk(mix(p, np, p.y/(p.y-np.y))); col += (1.-acc)*d.rgb*d.a; acc += (1.-acc)*d.a; }
+    float rr = length(p.xz), ay = abs(p.y);
+    float haze = exp(-ay*5.5/(.5+.12*rr))*smoothstep(RIN-.7, RIN+.5, rr)*smoothstep(ROUT+2., ROUT*.5, rr)/(1.+rr*rr*.22);
+    col += (1.-acc)*heat(clamp(1.25-rr/ROUT*1.6, 0., 1.))*haze*dt*.22*(1.+uPull);
+    float jet = exp(-rr*rr*2.4/(1.+ay*.4))*smoothstep(1.1, 2.6, ay)*exp(-ay*.17);
+    col += (1.-acc)*vec3(.30, .52, 1.)*jet*dt*.11*(.7+.3*sin(ay*3.-uTime*7.))*(1.+uPull*2.+uFlash*4.);
+    col += (1.-acc)*vec3(1., .6, .25)*dt*.005/r2;
+    p = np;
+    if (acc > .985) break;
+  }
+  if (hit < .5) col += (1.-acc)*sky(normalize(v));
+  float rad = length(uv);
+  col *= 1.+uFlash*1.8;
+  col += vec3(1., .78, .5)*exp(-pow((rad-(1.15-uFlash)*.55)*15., 2.))*uFlash*uFlash*1.3;
+  col += vec3(1., .74, .46)*exp(-abs(sv.y+.012)*75.)*exp(-abs(sv.x)*2.4)*.32*(1.+uPull+uFlash*3.);
+  col *= 1.25;
+  col = (col*(2.51*col+.03))/(col*(2.43*col+.59)+.14);
+  col += (hash(gl_FragCoord.xy+fract(uTime)*91.)-.5)*.03;
+  float space = smoothstep(.56, .2, length(uv*vec2(.75, 1.15)));
+  col = max(col, 0.)*space;
+  float a = clamp(max(space*.95, max(col.r, max(col.g, col.b))), 0., 1.);
+  gl_FragColor = vec4(min(col+vec3(.010, .012, .028)*space, vec3(a)), a);
+}`;
+
+(function startHole() {
+  const canvas = $("hole-gl");
+  const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+  if (!gl) return;
+  const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : (console.warn(gl.getShaderInfoLog(s)), null); };
+  const vs = compile(gl.VERTEX_SHADER, "attribute vec2 a; void main(){ gl_Position = vec4(a, 0., 1.); }");
+  const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+  if (!vs || !fs) return;
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const uRes = gl.getUniformLocation(prog, "uRes"), uTime = gl.getUniformLocation(prog, "uTime"), uPull = gl.getUniformLocation(prog, "uPull"), uFlash = gl.getUniformLocation(prog, "uFlash");
+  const scale = Math.min(devicePixelRatio || 1, 2);
+  hole.classList.add("gl");
+  canvas.width = Math.round(hole.clientWidth * scale); canvas.height = Math.round(hole.clientHeight * scale);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    pull += (Math.max(pullTarget, 0) - pull) * Math.min(1, dt * 4);
+    flash *= Math.exp(-dt * 2.4);
+    hole.style.setProperty("--pop", (1 + Math.min(flash, 1) * 0.18).toFixed(3));
+    holeClock += dt * (1 + pull * 2.2);
+    gl.uniform2f(uRes, canvas.width, canvas.height); gl.uniform1f(uTime, holeClock); gl.uniform1f(uPull, pull); gl.uniform1f(uFlash, Math.min(flash, 1.2));
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (!still) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+
+$("hole-list").addEventListener("click", (ev) => {
+  const id = ev.target.dataset.untoss;
+  if (id) post("/api/toss", { id, tossed: false });
+});
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
